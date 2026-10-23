@@ -1,11 +1,22 @@
 # AVar
 
+> PHPurs checkout: see the [PHP library development guide](https://github.com/0x000000000000000000001/phpurs/blob/main/docs/libraries.md) for the TAST toolchain, FFI conventions and validation commands. Run `./bin/test` from this package with the PHP toolchain prepared.
+
 [![CI](https://github.com/purescript-contrib/purescript-avar/workflows/CI/badge.svg?branch=main)](https://github.com/purescript-contrib/purescript-avar/actions?query=workflow%3ACI+branch%3Amain)
 [![Release](https://img.shields.io/github/release/purescript-contrib/purescript-avar.svg)](https://github.com/purescript-contrib/purescript-avar/releases)
 [![Pursuit](https://pursuit.purescript.org/packages/purescript-avar/badge)](https://pursuit.purescript.org/packages/purescript-avar)
 [![Maintainer: garyb](https://img.shields.io/badge/maintainer-garyb-teal.svg)](https://github.com/garyb)
 
 Low-level interface for asynchronous variables.
+
+
+## PHP runtime development
+
+`src/Effect/AVar.php` implements the mutable queues and the PureScript FFI. Queue cells support canceling an individual pending operation without reordering the remaining callbacks. `drainVar` processes pending puts, readers and takers; its reader count is captured before callbacks run so readers added during a callback wait for the next iteration.
+
+The FFI is embedded in generated PHP modules. Keep its queue helpers in the same file, and preserve callback order when changing the drain loop. Callback exceptions propagate to the caller.
+
+Run `php test/ffi.php` for queue, cancellation and killed-variable checks, or `bin/test` for the full PureScript-to-PHP suite.
 
 ## Installation
 

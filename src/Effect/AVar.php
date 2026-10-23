@@ -1,18 +1,22 @@
 <?php
 
-class AVarMutableQueue {
+// A single-cell queue uses head only; last is populated from two cells onward.
+class AVarMutableQueue
+{
     public $head = null;
     public $last = null;
     public $size = 0;
 }
 
-class AVarMutableCell {
+class AVarMutableCell
+{
     public $queue;
     public $value;
     public $next = null;
     public $prev = null;
-    
-    public function __construct($queue, $value) {
+
+    public function __construct($queue, $value)
+    {
         $this->queue = $queue;
         $this->value = $value;
     }
@@ -20,7 +24,8 @@ class AVarMutableCell {
 
 class AVarEMPTY {}
 
-class AVar {
+class AVar
+{
     public $draining = false;
     public $error = null;
     public $value;
@@ -28,28 +33,18 @@ class AVar {
     public $reads;
     public $puts;
 
-    public function __construct($value) {
+    public function __construct($value)
+    {
         $this->value = $value;
         $this->takes = new AVarMutableQueue();
         $this->reads = new AVarMutableQueue();
-        $this->puts  = new AVarMutableQueue();
+        $this->puts = new AVarMutableQueue();
     }
 }
 
 $AVar_EMPTY = new AVarEMPTY();
 
-$runEff = function($eff) {
-    try {
-        $eff();
-    } catch (\Throwable $error) {
-        // PHP has no setTimeout(..., 0) out of the box, we just throw or defer.
-        // For CLI, we can just throw. Wait, throwing here breaks the event loop!
-        // We will throw because we have no microtask queue.
-        throw $error;
-    }
-};
-
-$putLast = function($queue, $value) {
+$putLast = function ($queue, $value) {
     $cell = new AVarMutableCell($queue, $value);
     switch ($queue->size) {
         case 0:
@@ -70,7 +65,7 @@ $putLast = function($queue, $value) {
     return $cell;
 };
 
-$takeLast = function($queue) {
+$takeLast = function ($queue) {
     switch ($queue->size) {
         case 0:
             return null;
@@ -95,7 +90,7 @@ $takeLast = function($queue) {
     return $cell->value;
 };
 
-$takeHead = function($queue) {
+$takeHead = function ($queue) {
     switch ($queue->size) {
         case 0:
             return null;
@@ -121,7 +116,7 @@ $takeHead = function($queue) {
     return $cell->value;
 };
 
-$deleteCell = function($cell) use ($takeLast, $takeHead) {
+$deleteCell = function ($cell) use ($takeLast, $takeHead) {
     if ($cell->queue === null) {
         return;
     }
@@ -142,68 +137,71 @@ $deleteCell = function($cell) use ($takeLast, $takeHead) {
     $cell->queue->size--;
     $cell->queue = null;
     $cell->value = null;
-    $cell->next  = null;
-    $cell->prev  = null;
+    $cell->next = null;
+    $cell->prev = null;
 };
 
-$drainVar = function($util, $avar) use ($AVar_EMPTY, $takeHead, $runEff) {
+$drainVar = function ($util, $avar) use ($AVar_EMPTY, $takeHead) {
     if ($avar->draining) {
         return;
     }
 
-    $ps = $avar->puts;
-    $ts = $avar->takes;
-    $rs = $avar->reads;
+    $puts = $avar->puts;
+    $takes = $avar->takes;
+    $reads = $avar->reads;
 
     $avar->draining = true;
 
     while (true) {
-        $p = null;
-        $r = null;
-        $t = null;
+        $put = null;
+        $read = null;
+        $take = null;
         $value = $avar->value;
-        $rsize = $rs->size;
+        // Readers queued by a callback wait for the next drain iteration.
+        $readCount = $reads->size;
 
         if ($avar->error !== null) {
             $value = ($util->left)($avar->error);
-            while ($p = $takeHead($ps)) {
-                $runEff(($p->cb)($value));
+            while ($put = $takeHead($puts)) {
+                ($put->cb)($value)();
             }
-            while ($r = $takeHead($rs)) {
-                $runEff($r($value));
+            while ($read = $takeHead($reads)) {
+                $read($value)();
             }
-            while ($t = $takeHead($ts)) {
-                $runEff($t($value));
+            while ($take = $takeHead($takes)) {
+                $take($value)();
             }
             break;
         }
 
-        if ($value === $AVar_EMPTY && ($p = $takeHead($ps))) {
-            $avar->value = $value = $p->value;
+        if ($value === $AVar_EMPTY && ($put = $takeHead($puts))) {
+            $avar->value = $value = $put->value;
         }
 
         if ($value !== $AVar_EMPTY) {
-            $t = $takeHead($ts);
-            while ($rsize-- && ($r = $takeHead($rs))) {
-                $runEff($r(($util->right)($value)));
+            $take = $takeHead($takes);
+            while ($readCount-- && ($read = $takeHead($reads))) {
+                $read(($util->right)($value))();
             }
-            if ($t !== null) {
+            if ($take !== null) {
                 $avar->value = $AVar_EMPTY;
-                $runEff($t(($util->right)($value)));
+                $take(($util->right)($value))();
             }
         }
 
-        if ($p !== null) {
-            $runEff(($p->cb)(($util->right)(null)));
+        if ($put !== null) {
+            ($put->cb)(($util->right)(null))();
         }
 
-        if (($avar->value === $AVar_EMPTY && $ps->size === 0) || ($avar->value !== $AVar_EMPTY && $ts->size === 0)) {
+        if (
+            ($avar->value === $AVar_EMPTY && $puts->size === 0) ||
+            ($avar->value !== $AVar_EMPTY && $takes->size === 0)
+        ) {
             break;
         }
     }
     $avar->draining = false;
 };
-
 
 $exports['empty'] = function () use ($AVar_EMPTY) {
     return new AVar($AVar_EMPTY);
@@ -227,7 +225,7 @@ $exports['_killVar'] = function ($util, $error, $avar) use ($AVar_EMPTY, $drainV
 
 $exports['_putVar'] = function ($util, $value, $avar, $cb) use ($putLast, $drainVar, $deleteCell) {
     return function () use ($util, $value, $avar, $cb, $putLast, $drainVar, $deleteCell) {
-        $cell = $putLast($avar->puts, (object)['cb' => $cb, 'value' => $value]);
+        $cell = $putLast($avar->puts, (object) ['cb' => $cb, 'value' => $value]);
         $drainVar($util, $avar);
         return function () use ($cell, $deleteCell) {
             $deleteCell($cell);
