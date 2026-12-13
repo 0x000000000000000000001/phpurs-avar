@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.4', '8.5']
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring
+          coverage: none
+
+      - name: Lint PHP FFI files
+        run: |
+          find src test -type f -name '*.php' -print0 2>/dev/null | xargs -0 -r -n1 php -l
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cache Spago packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/spago-nodejs
+            ~/.cache/spago
+          key: spago-${{ runner.os }}-${{ hashFiles('spago.yaml') }}
+          restore-keys: |
+            spago-${{ runner.os }}-
+
+      - name: Install Spago and phpurs
+        run: |
+          npm install -g spago@1.0.4
+          curl -fsSL https://raw.githubusercontent.com/0x000000000000000000001/phpurs/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Fetch PureScript dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/purs-shim"
+          printf '#!/bin/sh\necho 0.15.16\n' > "$RUNNER_TEMP/purs-shim/purs"
+          chmod +x "$RUNNER_TEMP/purs-shim/purs"
+          PATH="$RUNNER_TEMP/purs-shim:$PATH" spago fetch
+
+      - name: Run PHP FFI tests
+        run: php -d memory_limit=512M test/ffi.php
+
+      - name: Compile PureScript test suite
+        run: phpurs --spago-test --main Test.Main --output output --bundle
+
+      - name: Run test suite (modular and bundle)
+        run: |
+          php -d memory_limit=512M output/Test.Main/main.mod.php
+          php -d memory_limit=512M output/Test.Main/main.bundle.php
