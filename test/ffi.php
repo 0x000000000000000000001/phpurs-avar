@@ -1,17 +1,31 @@
 <?php
-$exports = [];
-$avar = require dirname(__DIR__) . '/src/Effect/AVar.php';
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/src/Effect/AVar.php';
+
+use function Effect\AVar\_killVar;
+use function Effect\AVar\_newVar;
+use function Effect\AVar\_putVar;
+use function Effect\AVar\_readVar;
+use function Effect\AVar\_status;
+use function Effect\AVar\_takeVar;
+use function Effect\AVar\_tryPutVar;
+use function Effect\AVar\_tryReadVar;
+use function Effect\AVar\_tryTakeVar;
+use function Effect\AVar\emptyVar;
+
 $util = (object) [
-    'left' => fn($v) => ['left', $v],
-    'right' => fn($v) => ['right', $v],
+    'left' => static fn($v) => ['left', $v],
+    'right' => static fn($v) => ['right', $v],
     'nothing' => ['nothing'],
-    'just' => fn($v) => ['just', $v],
-    'killed' => fn($v) => ['killed', $v],
+    'just' => static fn($v) => ['just', $v],
+    'killed' => static fn($v) => ['killed', $v],
     'empty' => ['empty'],
-    'filled' => fn($v) => ['filled', $v],
+    'filled' => static fn($v) => ['filled', $v],
 ];
 $checks = 0;
-function same($expected, $actual)
+
+function same(mixed $expected, mixed $actual): void
 {
     global $checks;
     if ($expected !== $actual) {
@@ -19,43 +33,50 @@ function same($expected, $actual)
     }
     $checks++;
 }
-$var = $avar['empty']();
-same(['empty'], $avar['_status']($util, $var)());
-same(['nothing'], $avar['_tryReadVar']($util, $var)());
-same(true, $avar['_tryPutVar']($util, 42, $var)());
-same(false, $avar['_tryPutVar']($util, 43, $var)());
-same(['just', 42], $avar['_tryReadVar']($util, $var)());
-same(['just', 42], $avar['_tryTakeVar']($util, $var)());
-same(['empty'], $avar['_status']($util, $var)());
+
+$var = emptyVar();
+same(['empty'], _status($util, $var)());
+same(['nothing'], _tryReadVar($util, $var)());
+same(true, _tryPutVar($util, 42, $var)());
+same(false, _tryPutVar($util, 43, $var)());
+same(['just', 42], _tryReadVar($util, $var)());
+same(['just', 42], _tryTakeVar($util, $var)());
+same(['empty'], _status($util, $var)());
+
+$filled = _newVar(99);
+same(['filled', 99], _status($util, $filled)());
+
 $events = [];
-$callback = function ($label) use (&$events) {
-    return function ($value) use (&$events, $label) {
-        return function () use (&$events, $label, $value) {
-            $events[] = [$label, $value];
-        };
+$callback = static function (string $label) use (&$events): Closure {
+    return static function (mixed $value) use (&$events, $label): void {
+        $events[] = [$label, $value];
     };
 };
-$avar['_readVar']($util, $var, $callback('read'))();
-$cancel = $avar['_takeVar']($util, $var, $callback('canceled'))();
-$avar['_takeVar']($util, $var, $callback('take'))();
+
+_readVar($util, $var, $callback('read'))();
+$cancel = _takeVar($util, $var, $callback('canceled'))();
+_takeVar($util, $var, $callback('take'))();
 $cancel();
-$avar['_putVar']($util, 44, $var, $callback('put'))();
+_putVar($util, 44, $var, $callback('put'))();
 same([['read', ['right', 44]], ['take', ['right', 44]], ['put', ['right', null]]], $events);
+
 $events = [];
-$avar['_putVar']($util, 1, $var, $callback('put1'))();
-$avar['_putVar']($util, 2, $var, $callback('put2'))();
-$cancel = $avar['_putVar']($util, 3, $var, $callback('put3'))();
-$avar['_putVar']($util, 4, $var, $callback('put4'))();
+_putVar($util, 1, $var, $callback('put1'))();
+_putVar($util, 2, $var, $callback('put2'))();
+$cancel = _putVar($util, 3, $var, $callback('put3'))();
+_putVar($util, 4, $var, $callback('put4'))();
 $cancel();
-same(['just', 1], $avar['_tryTakeVar']($util, $var)());
-same(['just', 2], $avar['_tryTakeVar']($util, $var)());
-same(['just', 4], $avar['_tryTakeVar']($util, $var)());
+same(['just', 1], _tryTakeVar($util, $var)());
+same(['just', 2], _tryTakeVar($util, $var)());
+same(['just', 4], _tryTakeVar($util, $var)());
 same([['put1', ['right', null]], ['put2', ['right', null]], ['put4', ['right', null]]], $events);
+
 $events = [];
-$avar['_readVar']($util, $var, $callback('read'))();
-$avar['_takeVar']($util, $var, $callback('take'))();
+_readVar($util, $var, $callback('read'))();
+_takeVar($util, $var, $callback('take'))();
 $error = new Exception('dead');
-$avar['_killVar']($util, $error, $var)();
+_killVar($util, $error, $var)();
 same([['read', ['left', $error]], ['take', ['left', $error]]], $events);
-same(['killed', $error], $avar['_status']($util, $var)());
+same(['killed', $error], _status($util, $var)());
+
 echo "$checks AVar checks passed\n";
